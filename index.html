@@ -14,6 +14,7 @@ button{cursor:pointer}.sun{background:var(--sun);color:#101b33;font-weight:700}
 .me{margin-left:36px;border:2px solid var(--sun)}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.row>*{flex:1}
 #mic{display:block;width:150px;height:150px;border-radius:50%;margin:14px auto;font-size:24px}
+#mic:disabled{opacity:.5}
 #mic.on{outline:10px solid var(--no)}
 nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:var(--bg)}
 nav button{font-size:15px;padding:6px;min-height:46px}nav .cur{color:var(--sun);font-weight:700}
@@ -385,10 +386,16 @@ setInterval(()=>{if(!document.hidden&&Date.now()-last<60000){today().sec+=5;save
 function bar(){const p=document.getElementById('goal');if(p){const s=today().sec;p.value=s;document.getElementById('gt').textContent=`Сегодня ${Math.floor(s/60)} из 5 мин. Дней подряд: ${streak()}`}}
 const act=()=>{today().done++;last=Date.now();save();bar()};
 
+let busyUntil=0,utter=null,micTimer=0,fails=0;
+function setMic(){const b=document.getElementById('mic');if(!b||rec||!log.length)return;const w=busyUntil-Date.now();b.disabled=w>0;b.textContent=w>0?'Слушай…':'Говорить';clearTimeout(micTimer);if(w>0)micTimer=setTimeout(setMic,w+20)}
 function say(text,slow){
  if(!window.speechSynthesis)return alert('Этот браузер не умеет озвучивать');
- speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='he-IL';u.rate=slow?0.55:0.85;
- const v=speechSynthesis.getVoices().find(v=>/^(he|iw)/i.test(v.lang));if(v)u.voice=v;speechSynthesis.speak(u)}
+ rec?.abort();speechSynthesis.cancel();const u=utter=new SpeechSynthesisUtterance(text);u.lang='he-IL';u.rate=slow?0.55:0.85;
+ const v=speechSynthesis.getVoices().find(v=>/^(he|iw)/i.test(v.lang));if(v)u.voice=v;
+ // запас на случай, если iOS не пришлёт onend
+ busyUntil=Date.now()+1500+text.length*(slow?220:140);
+ u.onend=u.onerror=()=>{if(utter!==u)return;busyUntil=Date.now()+300;setMic()};
+ speechSynthesis.speak(u);setMic()}
 const spk=h=>`<div class="row"><button data-say="${h}">🔊 Слушать</button><button data-say="${h}" data-slow="1">🐢 Медленно</button></div>`;
 const phrase=(h,t,r)=>`<div class="he" lang="he">${h}</div><div class="tr">${t}</div>${r?`<div class="ru">${r}</div>`:''}`;
 
@@ -403,7 +410,7 @@ function talk(){
  ${!log.length?`<button id="mic" class="sun">Разговор</button><p class="ru" style="text-align:center">Нажми и слушай вопрос</p>`:''}
  ${log.map((m,i)=>m.q?`<div class="box">${phrase(m.q[0],m.q[1],m.tr?m.q[2]:'')}<div class="row"><button data-say="${m.q[0]}">🔊</button><button data-tr="${i}">Перевод</button></div></div>`:m.html).join('')}
  ${log.length&&!over?`<button id="mic" class="sun">Говорить</button><div class="row"><button id="hint">Я застрял</button></div>
- <input id="typed" dir="rtl" lang="he" placeholder="или напиши / надиктуй здесь"><div class="row"><button id="send">Отправить</button></div>`:''}
+ <input id="typed" dir="auto" placeholder="Иврит или русскими буквами"><div class="row"><button id="send">Отправить</button></div>`:''}
  ${over?`<div class="box">Диалог пройден. כָּל הַכָּבוֹד! (коль hакавОд, молодец)</div><button class="sun" id="again">Ещё раз</button>`:''}`;
  bar();
  const $=id=>document.getElementById(id);
@@ -412,29 +419,47 @@ function talk(){
  if($('again'))$('again').onclick=()=>start(S.topic);
  if($('send'))$('send').onclick=()=>{const v=$('typed').value.trim();if(v)answer(v)};
  if($('hint'))$('hint').onclick=()=>{const q=bot().q;log.push({html:`<div class="box me">Скажи так:${phrase(q[3],q[4],q[5])}${spk(q[3])}</div>`});talk();say(q[3],true)};
+ setMic();
  if(log.length)$('mic')?.scrollIntoView({block:'center'});
 }
+const TIP='Можно отвечать без этой кнопки: нажми на поле ниже, включи ивритскую клавиатуру, нажми на ней значок микрофона, продиктуй и нажми «Отправить».';
+function failed(code){fails++;note(`Ошибка распознавания: <b>${esc(code)}</b>${fails>1?'<br>'+TIP:''}`)}
 function listen(){
  const R=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(!R)return note('Здесь нет распознавания речи. Нажми на поле ниже и надиктуй ответ через ивритскую клавиатуру.');
  if(rec){rec.stop();return}
- speechSynthesis?.cancel();
- rec=new R();rec.lang='he-IL';
- const b=document.getElementById('mic');b.classList.add('on');b.textContent='Слушаю';
- rec.onresult=e=>answer(e.results[0][0].transcript);
- rec.onerror=e=>note(e.error=='not-allowed'?'Нет доступа к микрофону. Разреши его в настройках браузера и открой приложение по https-адресу.':'Не расслышал. Попробуй ещё раз или напиши в поле.');
- rec.onend=()=>{rec=null;b.classList.remove('on');b.textContent='Говорить'};
- try{rec.start()}catch(e){rec=null;note('Микрофон не запустился. Используй поле ввода.')}
+ if(!R)return note('Ошибка: в этом браузере нет SpeechRecognition.<br>'+TIP);
+ if(busyUntil>Date.now())return setMic();
+ const r=rec=new R();r.lang='he-IL';r.interimResults=true;r.continuous=false;
+ const b=document.getElementById('mic'),trace=[];let heard='',err='',quiet,limit;
+ const stop=()=>{try{r.stop()}catch(e){}};
+ b.classList.add('on');b.textContent='Говори (нажми = стоп)';
+ ['start','audiostart','speechstart','speechend','nomatch'].forEach(n=>r['on'+n]=()=>trace.push(n));
+ r.onresult=e=>{heard=Array.from(e.results).map(x=>x[0].transcript).join(' ').trim();trace.push('result');clearTimeout(quiet);quiet=setTimeout(stop,1800)};
+ r.onerror=e=>{err=e.error+(e.message?' ('+e.message+')':'')};
+ r.onend=()=>{clearTimeout(quiet);clearTimeout(limit);if(rec!==r)return;rec=null;b.classList.remove('on');setMic();
+  if(r.dead)return;
+  if(heard){fails=0;answer(heard)}else failed((err||'пустой результат без кода')+'; события: '+(trace.join(', ')||'нет'))};
+ const abort=r.abort.bind(r);r.abort=()=>{r.dead=true;rec=null;clearTimeout(quiet);clearTimeout(limit);b.classList.remove('on');abort();setMic()};
+ try{r.start();limit=setTimeout(stop,12000)}catch(e){rec=null;b.classList.remove('on');failed(e.name+': '+e.message)}
 }
 function note(t){log.push({html:`<div class="box" style="color:var(--no)">${t}</div>`});talk()}
 const clean=s=>s.replace(/[\u0591-\u05C7]/g,'').replace(/[^\u05D0-\u05EA0-9 ]/g,' ').replace(/\s+/g,' ').trim();
 const esc=s=>s.replace(/[<>&]/g,'');
+const ru=s=>s.toLowerCase().replace(/h/g,'х').replace(/[эё]/g,'е').replace(/[ъь\u0301]/g,'').replace(/[^а-я0-9 ]/g,' ').replace(/(.)\1+/g,'$1').replace(/\s+/g,' ').trim();
+const KT={"קוראים":"коръим","שמי":"шми","אני":"ани","מרוסיה":"мерусия","מאוקראינה":"меукраина","מבלארוס":"мебеларус","אני מ":"ани ме","גר":"гар","קפה":"кафе","תה":"те","מים":"маим","רוצה":"роце","כן":"кен","לא":"ло","חלב":"халав","בלי":"бли","לקחת":"лакахат","לשבת":"лашевет","פה":"по","מחפש":"мехапес","איפה":"ейфо","צריך":"царих","כרטיס":"картис","אשראי":"ашрай","מזומן":"мезуман","כואב":"коев","יש":"еш","אין":"ейн","אתמול":"етмоль","מהבוקר":"мехабокер","יומיים":"йомаим","ימים":"ямим","תחנת":"таханат","תחנה":"тахана","ימינה":"ямина","ישר":"яшар","תודה":"тода","עובד":"овед","אוהב":"охев","קצת":"кцат","שמונה":"шмоне","שבע":"шева","תשע":"теша","בשעה":"бешаа"};
+// одна опечатка допускается в словах от 4 букв
+function near(a,b){if(a===b)return true;if(Math.min(a.length,b.length)<4||Math.abs(a.length-b.length)>1)return false;let i=0;while(a[i]===b[i])i++;return a.slice(i+1)===b.slice(i+1)||a.slice(i+1)===b.slice(i)||a.slice(i)===b.slice(i+1)}
+function check(q,text){
+ const heb=/[\u05D0-\u05EA]/.test(text)||!/[а-яё]/i.test(text),norm=heb?clean:ru;
+ const words=norm(text).split(' '),model=norm(heb?q[3]:q[4]).split(' ');
+ const has=k=>{const p=norm(k).split(' ');return words.some((_,i)=>p.every((x,j)=>words[i+j]!==undefined&&(heb?words[i+j]===x:near(words[i+j],x))))};
+ const keys=q[6].split(',').map(k=>heb||/\d/.test(k)?k:KT[k]).filter(Boolean);
+ const miss=model.filter(w=>!has(w));
+ return{ok:keys.some(has)||!miss.length,miss}}
 function answer(text){
- const q=bot().q,said=' '+clean(text)+' ';
- const ok=q[6].split(',').some(k=>k.includes(' ')?said.includes(' '+k):said.includes(' '+k+' '));
- const miss=clean(q[3]).split(' ').filter(w=>!said.includes(' '+w+' '));
+ const q=bot().q,{ok,miss}=check(q,text);
  act();tries++;
- let h=`<div class="box me"><div class="he">${esc(text)}</div>`;
+ let h=`<div class="box me"><div class="he" dir="auto">${esc(text)}</div>`;
  if(ok)h+=`<b style="color:var(--ok)">Тебя поняли!</b>${miss.length?`<div class="ru">Образец полной фразы:</div>${phrase(q[3],q[4],q[5])}`:''}`;
  else h+=`<b style="color:var(--no)">${tries<2?'Не совсем. Повтори за мной:':'Идём дальше. Правильно было так:'}</b>${phrase(q[3],q[4],q[5])}`;
  log.push({html:h+spk(q[3])+'</div>'});
